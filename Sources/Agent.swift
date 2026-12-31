@@ -13,7 +13,7 @@ final class AgentServer: ObservableObject {
 
     let httpPort: Int = 8765
     let discoverPort: Int = 8767
-    let version = "1.0"
+    let version = "1.1"
 
     private var listener: NWListener?
     private let httpQueue = DispatchQueue(label: "tvagent.http")
@@ -69,6 +69,17 @@ final class AgentServer: ObservableObject {
 
     func toggle() {
         if running { stop() } else { start() }
+    }
+
+    func rename(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            log("名字不能为空")
+            return
+        }
+        deviceName = trimmed
+        UserDefaults.standard.set(trimmed, forKey: "agentName")
+        log("设备名改成 " + trimmed)
     }
 
     // MARK: - HTTP 8765
@@ -138,7 +149,57 @@ final class AgentServer: ObservableObject {
         if path.hasPrefix("/icon") {
             return ("text/plain; charset=utf-8", Data("no icon".utf8))
         }
+        if path.hasPrefix("/files") {
+            log("浏览器访问文件共享")
+            return fileResponse(path)
+        }
         return (jsonType, Data("{\"ok\":true,\"agent\":\"ios\"}".utf8))
+    }
+
+    private func fileResponse(_ rawPath: String) -> (type: String, body: Data) {
+        let plain = "text/plain; charset=utf-8"
+        var rel = rawPath
+        if rel.hasPrefix("/files") {
+            rel = String(rel.dropFirst("/files".count))
+        }
+        if let cut = rel.firstIndex(of: "?") {
+            rel = String(rel[..<cut])
+        }
+        if let decoded = rel.removingPercentEncoding {
+            rel = decoded
+        }
+        while rel.hasPrefix("/") {
+            rel = String(rel.dropFirst())
+        }
+        if rel.contains("..") {
+            return (plain, Data("bad path".utf8))
+        }
+
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let target = base.appendingPathComponent(rel)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory) else {
+            return (plain, Data("not found".utf8))
+        }
+
+        if isDirectory.boolValue {
+            let folder = rel.isEmpty ? "" : rel + "/"
+            let items = (try? FileManager.default.contentsOfDirectory(atPath: target.path)) ?? []
+            var html = "<!doctype html><meta charset='utf-8'><title>" + folder + "</title>"
+            html += "<body style='background:#0b0e14;color:#e8eefc;font:16px -apple-system'>"
+            html += "<h3>电视助手 · 文件</h3><p style='color:#9aa7bc'>/" + folder + "</p><ul>"
+            if !rel.isEmpty {
+                html += "<li><a style='color:#8fb5ff' href='/files/'>返回上一级</a></li>"
+            }
+            for name in items.sorted() {
+                html += "<li><a style='color:#8fb5ff' href='/files/" + folder + name + "'>" + name + "</a></li>"
+            }
+            html += "</ul></body>"
+            return ("text/html; charset=utf-8", Data(html.utf8))
+        }
+
+        let data = (try? Data(contentsOf: target)) ?? Data()
+        return ("application/octet-stream", data)
     }
 
     private func discoveryReply() -> String {
