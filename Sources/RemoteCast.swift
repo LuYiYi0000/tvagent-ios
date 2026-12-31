@@ -170,7 +170,7 @@ final class RemoteCastHub: ObservableObject {
         let json = "application/json; charset=utf-8"
         if path.hasPrefix("/remote/hello") {
             let text = "{\"ok\":true,\"svc\":\"tvagent\",\"type\":\"phone\",\"name\":\""
-                + esc(UIDevice.current.name) + "\",\"ver\":\"1.2\"}"
+                + RemoteCastHub.esc(UIDevice.current.name) + "\",\"ver\":\"1.2\"}"
             return (json, Data(text.utf8))
         }
         let tk = RemoteCastHub.query(path, "token")
@@ -182,12 +182,12 @@ final class RemoteCastHub: ObservableObject {
         }
         if path.hasPrefix("/remote/info") {
             let v6 = RemoteCastHub.localV6() ?? ""
-            let text = "{\"ok\":true,\"svc\":\"tvagent\",\"type\":\"phone\",\"name\":\"" + esc(UIDevice.current.name)
+            let text = "{\"ok\":true,\"svc\":\"tvagent\",\"type\":\"phone\",\"name\":\"" + RemoteCastHub.esc(UIDevice.current.name)
                 + "\",\"ver\":\"1.2\",\"port\":" + String(port)
                 + ",\"allow\":" + (allowReceive ? "true" : "false")
                 + ",\"on\":true"
-                + ",\"v4\":\"" + esc(RemoteCastHub.localV4() ?? "") + "\""
-                + ",\"v6\":[\"" + esc(v6) + "\"]}"
+                + ",\"v4\":\"" + RemoteCastHub.esc(RemoteCastHub.localV4() ?? "") + "\""
+                + ",\"v6\":[\"" + RemoteCastHub.esc(v6) + "\"]}"
             return (json, Data(text.utf8))
         }
         if path.hasPrefix("/remote/receive") {
@@ -206,7 +206,7 @@ final class RemoteCastHub: ObservableObject {
             return (json, Data("{\"ok\":true,\"res\":\"ok\"}".utf8))
         }
         if path.hasPrefix("/remote/ping") {
-            return (json, Data("{\"ok\":true,\"name\":\"\(esc(UIDevice.current.name))\",\"type\":\"phone\"}".utf8))
+            return (json, Data("{\"ok\":true,\"name\":\"\(RemoteCastHub.esc(UIDevice.current.name))\",\"type\":\"phone\"}".utf8))
         }
         if path.hasPrefix("/remote/stream") {
             return (json, Data("{\"ok\":false,\"err\":\"iOS 版不做转流，请用公网地址或 \\/files 链接\"}".utf8))
