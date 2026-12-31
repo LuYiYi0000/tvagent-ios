@@ -1,14 +1,22 @@
 import SwiftUI
 import UIKit
+import AVKit
 
 enum AgentPage {
-    case home, cast, files, settings
+    case home, cast, files, settings, remote
+}
+
+struct PlayItem: Identifiable {
+    let id = UUID()
+    let url: URL
+    let title: String
 }
 
 struct RootView: View {
     @StateObject private var agent = AgentServer()
     @State private var page: AgentPage = .home
     @State private var showAbout = false
+    @State private var playItem: PlayItem?
 
     var body: some View {
         ZStack {
@@ -24,6 +32,10 @@ struct RootView: View {
                             CastPage(agent: agent)
                         } else if page == .files {
                             FilesPage(agent: agent)
+                        } else if page == .remote {
+                            RemoteCastPage(agent: agent, hub: agent.cast, play: { url in
+                                self.playItem = PlayItem(url: url, title: "本机预览")
+                            })
                         } else {
                             SettingsPage(agent: agent, about: { self.showAbout = true })
                         }
@@ -35,8 +47,16 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear { agent.start() }
+        .onChange(of: agent.cast.incomingURL) { _, newValue in
+            if let s = newValue, let u = URL(string: s) {
+                playItem = PlayItem(url: u, title: agent.cast.incomingTitle)
+            }
+        }
         .sheet(isPresented: $showAbout) {
             AboutSheet(agent: agent)
+        }
+        .fullScreenCover(item: $playItem) { item in
+            CastPlayerSheet(item: item)
         }
     }
 
@@ -76,6 +96,8 @@ struct RootView: View {
             return "文件与共享"
         case .settings:
             return "设置"
+        case .remote:
+            return "远程投屏"
         }
     }
 }
@@ -98,6 +120,9 @@ struct HomePage: View {
             }
             EntryCard(title: "设置", sub: "名称 · 权限 · 服务", accent: Color(red: 0.36, green: 0.37, blue: 0.44)) {
                 go(.settings)
+            }
+            EntryCard(title: "远程投屏", sub: "跨网 · IPv6 直连 · 中继 · 一条不通自动换下一条", accent: Color(red: 0.69, green: 0.48, blue: 0.16)) {
+                go(.remote)
             }
             EntryCard(title: "关于", sub: "软件版本信息", accent: Color(red: 0.54, green: 0.36, blue: 0.85), action: about)
 
@@ -495,6 +520,318 @@ struct AboutSheet: View {
         lines.append("iOS 版：DLNA 接收、FTP/SFTP、SMB 客户端暂未接入")
         lines.append("包名：com.luyiyi.tvagent")
         return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - 远程投屏（跨网）
+
+struct RemoteCastPage: View {
+    @ObservedObject var agent: AgentServer
+    @ObservedObject var hub: RemoteCastHub
+    let play: (URL) -> Void
+
+    @State private var peer = ""
+    @State private var peerToken = ""
+    @State private var relay = ""
+    @State private var mediaURL = ""
+    @State private var tokenText = ""
+    @State private var allowOn = true
+    @State private var onState = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switchCard
+            selfCard
+            sendCard
+            recvCard
+            relayCard
+            hintCard
+        }
+        .padding(.top, 4)
+        .onAppear {
+            peer = hub.peer
+            peerToken = hub.peerToken
+            relay = hub.relay
+            tokenText = hub.token
+            allowOn = hub.allowReceive
+            onState = hub.enabled
+        }
+    }
+
+    // 总开关
+    private var switchCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: Binding(
+                get: { onState },
+                set: { v in onState = v; hub.enabled = v }
+            )) {
+                Text("远程投屏开关")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+            }
+            Text("默认关闭。开了这一页才可用：外面的设备能凭地址+令牌投进来，这台的画面也能发出去。关着时对外接口一律拒绝，本机原有的局域网投屏照常。")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.5))
+                .lineSpacing(2)
+            Text(onState ? "已开启 · 可收可发" : "未开启 · 只做本地投屏")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(onState ? Color(red: 0.62, green: 0.88, blue: 0.7) : Color(red: 1.0, green: 0.7, blue: 0.7))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+    }
+
+    // 我的连我地址
+    private var selfCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("把这行给对方")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer(minLength: 0)
+                Button {
+                    UIPasteboard.general.string = hub.dialText(port: agent.httpPort)
+                    tokenText = hub.token
+                } label: {
+                    Text("复制")
+                        .font(.system(size: 11))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.white.opacity(0.18)))
+                }
+                .buttonStyle(.plain)
+                Button {
+                    tokenText = hub.newToken()
+                } label: {
+                    Text("换令牌")
+                        .font(.system(size: 11))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.white.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text(v6Line)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundColor(!onState ? .white.opacity(0.35)
+                                 : (hubV6 == nil ? Color(red: 1.0, green: 0.7, blue: 0.7) : Color(red: 0.82, green: 0.9, blue: 1.0)))
+            Text(v4Line)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(.white.opacity(0.6))
+            Text("令牌   " + tokenText + "     对方填：" + hub.dialText(port: agent.httpPort))
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(.white.opacity(0.6))
+                .textSelection(.enabled)
+            Text(agent.running ? "服务在跑，外部能连进来" : "服务已停止，先回首页打开服务")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.45))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+    }
+
+    private var hubV6: String? { RemoteCastHub.localV6() }
+
+    private var v6Line: String {
+        if let v6 = hubV6 { return "IPv6   [" + v6 + "]:" + String(agent.httpPort) }
+        return "IPv6   没有公网 IPv6（运营商没给，或 Wi-Fi 没开 IPv6）"
+    }
+
+    private var v4Line: String {
+        let v4 = RemoteCastHub.localV4() ?? "没拿到 IPv4"
+        let tail = RemoteCastHub.isLan(v4) ? "（内网，跨网要做端口映射）" : ""
+        return "IPv4   " + v4 + ":" + String(agent.httpPort) + tail
+    }
+
+    // 发出去
+    private var sendCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("把这台的画面发过去")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundColor(.white)
+            Text("填对方的连我地址和令牌，IPv6 写成 [2408:xxxx::1]:8765，可以填多行。")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.5))
+
+            field("对方地址，例如 [2408:8200::1]:8765", $peer)
+            field("对方令牌", $peerToken)
+            field("要发的视频地址（http/https，可以先在本机播一下）", $mediaURL)
+
+            HStack(spacing: 10) {
+                Button {
+                    hub.peer = peer
+                    hub.peerToken = peerToken
+                    let playing = mediaURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    hub.send(port: agent.httpPort,
+                             currentURL: playing.isEmpty ? nil : playing,
+                             currentTitle: "")
+                } label: {
+                    Text(hub.sending ? "正在试…" : "发出去")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.18)))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    let s = mediaURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let u = URL(string: s) { play(u) }
+                } label: {
+                    Text("本机先播")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 100)
+                        .frame(height: 40)
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.10)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            if !hub.lastResult.isEmpty {
+                Text(hub.lastResult)
+                    .font(.system(size: 12))
+                    .foregroundColor(hub.lastResult.hasPrefix("已") ? Color(red: 0.62, green: 0.88, blue: 0.7) : Color(red: 1.0, green: 0.7, blue: 0.7))
+            }
+
+            if !hub.attempts.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(hub.attempts.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(line.contains("✓") ? Color(red: 0.62, green: 0.88, blue: 0.7)
+                                             : line.contains("✗") ? Color(red: 1.0, green: 0.7, blue: 0.7)
+                                             : .white.opacity(0.5))
+                    }
+                }
+            }
+
+            Text("全部通道都不通时，把「拉流兜底」里的链接发给对方，他自己点开也能看：\n" + hub.pullLink(port: agent.httpPort, url: mediaURL))
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.white.opacity(0.42))
+                .lineSpacing(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+    }
+
+    // 接收
+    private var recvCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: Binding(
+                get: { allowOn },
+                set: { v in allowOn = v; hub.allowReceive = v }
+            )) {
+                Text("接收别人的投屏")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+            }
+            Text("关掉之后，就算别人知道令牌也投不进来。收到就自动用系统播放器放。")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.5))
+            if let inc = hub.incomingURL {
+                Text("刚收到：" + inc)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.45))
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+    }
+
+    private var relayCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("中继服务器（可选）")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundColor(.white)
+            Text("两边都没有公网地址时用：填一台你能访问的服务器，它会收到 /relay/push 的 JSON 再转给对方。不填就用不到这条通道，其它照常。")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.5))
+                .lineSpacing(2)
+            field("例如 relay.abc.com:9000", $relay)
+            Button {
+                hub.relay = relay
+            } label: {
+                Text("保存中继地址")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 38)
+                    .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(Color.white.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+    }
+
+    private var hintCard: some View {
+        Text("跨网投屏怎么用：\n1. 两台都开「电视助手」，各自在这一页看自己的连我地址和令牌。\n2. 把要看的视频在本机播起来，再把这台的地址+令牌填到对方那台的「发给谁」。\n3. 对方点「发出去」，通道会自动切换，哪条通就用哪条。\n公网 IPv6 最省事；IPv4 要两端都有公网 IP 或在路由器上把 8765 映射出去。")
+            .font(.system(size: 11))
+            .foregroundColor(.white.opacity(0.52))
+            .lineSpacing(3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassCard()
+    }
+
+    private func field(_ hint: String, _ text: Binding<String>) -> some View {
+        TextField(hint, text: text)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .foregroundColor(.white)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.08)))
+    }
+}
+
+struct CastPlayerSheet: View {
+    let item: PlayItem
+    @Environment(\.dismiss) private var dismiss
+    @State private var player = AVPlayer()
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 0) {
+                HStack {
+                    Text(item.title.isEmpty ? "投屏播放" : item.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(Color.white.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                VideoPlayer(player: player)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        }
+        .onAppear {
+            player.replaceCurrentItem(with: AVPlayerItem(url: item.url))
+            player.play()
+        }
+        .onDisappear {
+            player.pause()
+        }
     }
 }
 

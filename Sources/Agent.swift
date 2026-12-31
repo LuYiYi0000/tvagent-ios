@@ -13,7 +13,8 @@ final class AgentServer: ObservableObject {
 
     let httpPort: Int = 8765
     let discoverPort: Int = 8767
-    let version = "1.1"
+    let version = "1.2"
+    let cast = RemoteCastHub()
 
     private var listener: NWListener?
     private let httpQueue = DispatchQueue(label: "tvagent.http")
@@ -127,6 +128,10 @@ final class AgentServer: ObservableObject {
 
     private func response(for path: String) -> (type: String, body: Data) {
         let jsonType = "application/json; charset=utf-8"
+        // 远程投屏（跨网）：/remote/* 交给 RemoteCastHub
+        if let r = cast.handle(path: path, port: httpPort) {
+            return r
+        }
         if path.hasPrefix("/ping") {
             log("遥控器来 ping 了")
             let text = "{\"ok\":true,\"overlay\":true,\"model\":\"" + modelText
