@@ -1,0 +1,26 @@
+import Foundation
+import Security
+
+enum Certs {
+    static let password = "atvremote"
+    static let p12Base64 = "
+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"
+
+    static var lastError = ""
+
+    static func loadIdentity() -> SecIdentity? {
+        guard let data = Data(base64Encoded: p12Base64) else {
+            lastError = "内置证书解码失败"
+            return nil
+        }
+        var items: CFArray?
+        let options: [String: Any] = [kSecImportExportPassphrase as String: password]
+        let status = SecPKCS12Import(data as CFData, options as CFDictionary, &items)
+        guard status == errSecSuccess, let array = items as? [[String: Any]],
+              let identity = array.first?[kSecImportItemIdentity as String] else {
+            lastError = "SecPKCS12Import 失败，OSStatus=\(status)"
+            return nil
+        }
+        return (identity as! SecIdentity)
+    }
+}

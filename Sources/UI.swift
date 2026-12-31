@@ -3,7 +3,7 @@ import UIKit
 import AVKit
 
 enum AgentPage {
-    case home, cast, files, settings, remote
+    case home, cast, files, settings, remote, tv
 }
 
 struct PlayItem: Identifiable {
@@ -14,6 +14,7 @@ struct PlayItem: Identifiable {
 
 struct RootView: View {
     @StateObject private var agent = AgentServer()
+    @StateObject private var tv = TVControl()
     @State private var page: AgentPage = .home
     @State private var showAbout = false
     @State private var playItem: PlayItem?
@@ -32,6 +33,8 @@ struct RootView: View {
                             CastPage(agent: agent)
                         } else if page == .files {
                             FilesPage(agent: agent)
+                        } else if page == .tv {
+                            TVControlPage(control: tv)
                         } else if page == .remote {
                             RemoteCastPage(agent: agent, hub: agent.cast, play: { url in
                                 self.playItem = PlayItem(url: url, title: "本机预览")
@@ -98,6 +101,8 @@ struct RootView: View {
             return "设置"
         case .remote:
             return "远程投屏"
+        case .tv:
+            return "遥控电视"
         }
     }
 }
@@ -112,6 +117,9 @@ struct HomePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             hero
+            EntryCard(title: "遥控电视", sub: "配对码 · 方向键 · 音量 · 文字输入", accent: Color(red: 0.16, green: 0.62, blue: 0.66)) {
+                go(.tv)
+            }
             EntryCard(title: "投屏", sub: "DLNA · 倍速", accent: Color(red: 0.24, green: 0.42, blue: 0.85)) {
                 go(.cast)
             }
