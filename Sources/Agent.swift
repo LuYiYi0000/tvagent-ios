@@ -1,0 +1,263 @@
+import Foundation
+import Network
+import UIKit
+import Darwin
+
+final class AgentServer: ObservableObject {
+    @Published var running = false
+    @Published var events: [String] = []
+    @Published var deviceName: String
+    @Published var ipText: String = "—"
+    @Published var macText: String = "—"
+    @Published var modelText: String = "iPhone"
+
+    let httpPort: Int = 8765
+    let discoverPort: Int = 8767
+    let version = "1.0"
+
+    private var listener: NWListener?
+    private let httpQueue = DispatchQueue(label: "tvagent.http")
+    private let udpQueue = DispatchQueue(label: "tvagent.udp")
+    private var udpFD: Int32 = -1
+    private var stopFlag = false
+    private var httpCount = 0
+
+    init() {
+        deviceName = UserDefaults.standard.string(forKey: "agentName") ?? "电视助手"
+        ipText = AgentServer.localIP()
+        macText = AgentServer.makeMAC()
+        modelText = AgentServer.machineName()
+    }
+
+    // MARK: - 日志
+
+    func log(_ text: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        let line = formatter.string(from: Date()) + "  " + text
+        DispatchQueue.main.async {
+            self.events.append(line)
+            if self.events.count > 200 {
+                self.events.removeFirst(self.events.count - 200)
+            }
+        }
+    }
+
+    // MARK: - 启停
+
+    func start() {
+        guard !running else { return }
+        ipText = AgentServer.localIP()
+        stopFlag = false
+        startHTTP()
+        startUDP()
+        DispatchQueue.main.async { self.running = true }
+        log("服务已启动：HTTP \(httpPort) / 发现 \(discoverPort)")
+    }
+
+    func stop() {
+        stopFlag = true
+        listener?.cancel()
+        listener = nil
+        if udpFD >= 0 {
+            close(udpFD)
+            udpFD = -1
+        }
+        DispatchQueue.main.async { self.running = false }
+        log("服务已停止")
+    }
+
+    func toggle() {
+        if running { stop() } else { start() }
+    }
+
+    // MARK: - HTTP 8765
+
+    private func startHTTP() {
+        guard let port = NWEndpoint.Port(rawValue: UInt16(httpPort)) else { return }
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        do {
+            let newListener = try NWListener(using: params, on: port)
+            newListener.newConnectionHandler = { [weak self] connection in
+                self?.handle(connection)
+            }
+            newListener.stateUpdateHandler = { [weak self] state in
+                if case let .failed(error) = state {
+                    self?.log("HTTP 监听失败：\(error.localizedDescription)")
+                }
+            }
+            newListener.start(queue: httpQueue)
+            listener = newListener
+        } catch {
+            log("HTTP 启动失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func handle(_ connection: NWConnection) {
+        connection.start(queue: httpQueue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
+            guard let self = self else { return }
+            let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let firstLine = request.components(separatedBy: "\r\n").first ?? ""
+            let parts = firstLine.components(separatedBy: " ")
+            let path = parts.count > 1 ? parts[1] : "/"
+            self.httpCount += 1
+            let payload = self.response(for: path)
+            let header = "HTTP/1.1 200 OK\r\nContent-Type: " + payload.type
+                + "\r\nContent-Length: " + String(payload.body.count) + "\r\nConnection: close\r\n\r\n"
+            var out = Data(header.utf8)
+            out.append(payload.body)
+            connection.send(content: out, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
+        }
+    }
+
+    private func response(for path: String) -> (type: String, body: Data) {
+        let jsonType = "application/json; charset=utf-8"
+        if path.hasPrefix("/ping") {
+            log("遥控器来 ping 了")
+            let text = "{\"ok\":true,\"overlay\":true,\"model\":\"" + modelText
+                + "\",\"mac\":\"" + macText.uppercased() + "\",\"ver\":\"" + version
+                + "\",\"type\":\"phone\"}"
+            return (jsonType, Data(text.utf8))
+        }
+        if path.hasPrefix("/apps") {
+            log("遥控器要应用列表（iOS 不给）")
+            return (jsonType, Data("{\"apps\":[]}".utf8))
+        }
+        if path.hasPrefix("/launch") {
+            log("遥控器要打开 App：iOS 不允许")
+            return (jsonType, Data("{\"ok\":false,\"reason\":\"iOS 不能启动别的 App\"}".utf8))
+        }
+        if path.hasPrefix("/power") {
+            log("遥控器要关机：iOS 不支持")
+            return (jsonType, Data("{\"ok\":false,\"reason\":\"iOS 不支持关机\"}".utf8))
+        }
+        if path.hasPrefix("/icon") {
+            return ("text/plain; charset=utf-8", Data("no icon".utf8))
+        }
+        return (jsonType, Data("{\"ok\":true,\"agent\":\"ios\"}".utf8))
+    }
+
+    private func discoveryReply() -> String {
+        return "{\"svc\":\"tvremote\",\"type\":\"phone\",\"name\":\"" + deviceName
+            + "\",\"mac\":\"" + macText.uppercased() + "\",\"port\":" + String(httpPort)
+            + ",\"caps\":[],\"ver\":\"" + version + "\"}"
+    }
+
+    // MARK: - UDP 8767
+
+    private func startUDP() {
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else {
+            log("UDP socket 创建失败")
+            return
+        }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = in_port_t(bigEndian: UInt16(discoverPort))
+        address.sin_addr.s_addr = INADDR_ANY
+        let bound = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0 else {
+            log("UDP 端口 \(discoverPort) 绑定失败")
+            close(fd)
+            return
+        }
+
+        var timeout = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        udpFD = fd
+
+        udpQueue.async { [weak self] in
+            guard let self = self else { return }
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while !self.stopFlag && self.udpFD >= 0 {
+                var from = sockaddr_in()
+                var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+                let count = withUnsafeMutablePointer(to: &from) { pointer in
+                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        recvfrom(fd, &buffer, buffer.count, 0, $0, &length)
+                    }
+                }
+                if count <= 0 {
+                    continue
+                }
+                let text = String(decoding: buffer[0..<count], as: UTF8.self)
+                if !text.contains("TVREMOTE_DISCOVER") {
+                    continue
+                }
+                let reply = Array(self.discoveryReply().utf8)
+                _ = withUnsafePointer(to: &from) { pointer in
+                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        sendto(fd, reply, reply.count, 0, $0, length)
+                    }
+                }
+                self.log("收到遥控器发现请求，已回复")
+            }
+        }
+    }
+
+    // MARK: - 设备信息
+
+    static func localIP() -> String {
+        var pointer: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&pointer) == 0, let first = pointer else { return "—" }
+        defer { freeifaddrs(pointer) }
+        var fallback = "—"
+        var current: UnsafeMutablePointer<ifaddrs>? = first
+        while let interface = current {
+            let flags = Int32(interface.pointee.ifa_flags)
+            if (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0,
+               let addr = interface.pointee.ifa_addr,
+               addr.pointee.sa_family == UInt8(AF_INET) {
+                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                    let value = String(cString: host)
+                    if String(cString: interface.pointee.ifa_name).hasPrefix("en") {
+                        return value
+                    }
+                    if fallback == "—" {
+                        fallback = value
+                    }
+                }
+            }
+            current = interface.pointee.ifa_next
+        }
+        return fallback
+    }
+
+    static func makeMAC() -> String {
+        let uuid = UIDevice.current.identifierForVendor?.uuidString ?? "00000000-0000-0000-0000-000000000000"
+        let hex = uuid.replacingOccurrences(of: "-", with: "")
+        let chars = Array(hex.prefix(10))
+        var parts: [String] = ["02"]
+        var index = 0
+        while index + 1 < chars.count {
+            parts.append(String([chars[index], chars[index + 1]]))
+            index += 2
+        }
+        return parts.joined(separator: ":").uppercased()
+    }
+
+    static func machineName() -> String {
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let mirror = Mirror(reflecting: systemInfo.machine)
+        var value = ""
+        for child in mirror.children {
+            if let byte = child.value as? Int8, byte != 0 {
+                value.append(Character(UnicodeScalar(UInt8(byte))))
+            }
+        }
+        return value.isEmpty ? UIDevice.current.model : value
+    }
+}
