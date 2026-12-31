@@ -13,7 +13,7 @@ final class AgentServer: ObservableObject {
 
     let httpPort: Int = 8765
     let discoverPort: Int = 8767
-    let version = "1.2"
+    let version = "1.3"
     let cast = RemoteCastHub()
 
     private var listener: NWListener?
