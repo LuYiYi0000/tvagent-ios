@@ -110,35 +110,33 @@ struct HomePage: View {
         .padding(.top, 4)
     }
 
-    private var hero: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(agent.modelText)
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(.white)
-                Spacer(minLength: 0)
-                Text("v" + agent.version + " · 端口 " + String(agent.httpPort))
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.48))
-            }
-            .padding(.bottom, 10)
+    private var heroTitleLine: String {
+        "v" + agent.version + " · 端口 " + String(agent.httpPort)
+    }
 
+    private var heroTopRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(agent.modelText)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(.white)
+            Spacer(minLength: 0)
+            Text(heroTitleLine)
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.48))
+        }
+    }
+
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            heroTopRow
             Text(statusLines)
                 .font(.system(size: 12))
                 .foregroundColor(.white.opacity(0.65))
                 .lineSpacing(3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(Color.white.opacity(0.10))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-        )
+        .padding(16)
+        .background(CardBG(radius: 24, tint: 0.10))
     }
 
     private var statusLines: String {
@@ -174,16 +172,23 @@ struct EntryCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(Color.white.opacity(0.08))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-            )
+            .background(CardBG(radius: 22, tint: 0.08))
         }
         .buttonStyle(.plain)
+    }
+}
+
+struct CardBG: View {
+    var radius: CGFloat = 22
+    var tint: Double = 0.08
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(Color.white.opacity(tint))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+            )
     }
 }
 
@@ -286,89 +291,110 @@ struct SettingsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("设备名")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(.white)
-                TextField("电视助手", text: $draftName)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
-                    )
-                Button {
-                    agent.rename(draftName)
-                } label: {
-                    Text("保存名称")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 40)
-                        .background(
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                .fill(Color.white.opacity(0.18))
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard()
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text("权限")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(.white)
-                Text("需要「本地网络」权限：同一 Wi-Fi 下的遥控器才能找到并连上这台设备。第一次打开弹窗时点允许。")
-                    .font(.system(size: 12))
-                    .foregroundColor(.white.opacity(0.6))
-                    .lineSpacing(2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard()
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text("服务")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(.white)
-                Toggle(isOn: Binding(get: { agent.running }, set: { _ in agent.toggle() })) {
-                    Text(agent.running ? "服务运行中" : "服务已停止")
-                        .font(.system(size: 13))
-                        .foregroundColor(.white.opacity(0.8))
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard()
-
+            nameCard
+            InfoCard(title: "权限", text: "需要「本地网络」权限：同一 Wi-Fi 下的遥控器才能找到并连上这台设备。第一次打开弹窗时点允许。")
+            serviceCard
             HStack(spacing: 12) {
                 DisabledCard(title: "重启设备")
                 DisabledCard(title: "关机")
             }
-
-            Button(action: about) {
-                HStack {
-                    Text("关于")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white)
-                    Spacer(minLength: 0)
-                    Text("软件版本 v" + agent.version + "  ›")
-                        .font(.system(size: 12))
-                        .foregroundColor(.white.opacity(0.6))
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 16)
-                .background(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(Color.white.opacity(0.08))
-                )
-            }
-            .buttonStyle(.plain)
+            aboutRow
         }
         .padding(.top, 4)
         .onAppear { draftName = agent.deviceName }
+    }
+
+    private var nameCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("设备名")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundColor(.white)
+            TextField("电视助手", text: $draftName)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .foregroundColor(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.08)))
+            Button {
+                agent.rename(draftName)
+            } label: {
+                Text("保存名称")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.18)))
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(CardBG(radius: 22, tint: 0.08))
+    }
+
+    private var serviceCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("服务")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundColor(.white)
+            Toggle(isOn: serviceBinding) {
+                Text(agent.running ? "服务运行中" : "服务已停止")
+                    .font(.system(size: 13))
+                    .foregroundColor(.white.opacity(0.8))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(CardBG(radius: 22, tint: 0.08))
+    }
+
+    private var serviceBinding: Binding<Bool> {
+        Binding(
+            get: { agent.running },
+            set: { _ in agent.toggle() }
+        )
+    }
+
+    private var aboutRow: some View {
+        Button(action: about) {
+            HStack {
+                Text("关于")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer(minLength: 0)
+                Text(aboutHint)
+                    .font(.system(size: 12))
+                    .foregroundColor(.white.opacity(0.6))
+            }
+            .padding(16)
+            .background(CardBG(radius: 22, tint: 0.08))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var aboutHint: String {
+        "软件版本 v" + agent.version + "  ›"
+    }
+}
+
+struct InfoCard: View {
+    let title: String
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundColor(.white)
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundColor(.white.opacity(0.6))
+                .lineSpacing(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(CardBG(radius: 22, tint: 0.08))
     }
 }
 
