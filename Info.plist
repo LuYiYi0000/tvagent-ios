@@ -34,6 +34,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>需要局域网权限，好让同一 Wi-Fi 下的遥控器找到这台设备</string>
+	<key>NSCameraUsageDescription</key>
+	<string>扫一扫：对着另一台设备的二维码扫一下，自动填好远程投屏的地址和令牌</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

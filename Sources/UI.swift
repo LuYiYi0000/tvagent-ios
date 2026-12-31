@@ -537,9 +537,13 @@ struct RemoteCastPage: View {
     @State private var tokenText = ""
     @State private var allowOn = true
     @State private var onState = false
+    @State private var showScanner = false
+    @State private var showQrBig = false
+    @State private var scanHint = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            header
             switchCard
             selfCard
             sendCard
@@ -556,6 +560,89 @@ struct RemoteCastPage: View {
             allowOn = hub.allowReceive
             onState = hub.enabled
         }
+        .fullScreenCover(isPresented: $showScanner) {
+            QrScanView(onResult: { text in
+                showScanner = false
+                applyScan(text)
+            }, onClose: {
+                showScanner = false
+            })
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showQrBig) {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                VStack(spacing: 14) {
+                    if let img = QrImage.make(hub.qrPayload(port: agent.httpPort), size: 900) {
+                        Image(uiImage: img)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 320, maxHeight: 320)
+                    }
+                    Text(hub.dialText(port: agent.httpPort))
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.8))
+                        .textSelection(.enabled)
+                    Text("让对方用「扫一扫」扫这张")
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.5))
+                    Button {
+                        showQrBig = false
+                    } label: {
+                        Text("关闭")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 30)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(Color.white.opacity(0.16)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(20)
+            }
+            .presentationDetents([.medium])
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Text("远程投屏 · 跨网")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(.white)
+            Spacer(minLength: 0)
+            Button {
+                showScanner = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("扫一扫")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(Color.white.opacity(0.18)))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func applyScan(_ text: String) {
+        guard let p = RemoteCastHub.parseScan(text) else {
+            scanHint = "这不是投屏码，再扫一次"
+            return
+        }
+        peer = p.addr
+        peerToken = p.token
+        hub.peer = p.addr
+        hub.peerToken = p.token
+        if !hub.enabled {
+            hub.enabled = true
+            onState = true
+        }
+        scanHint = "扫到了：" + p.addr + (p.token.isEmpty ? "" : "  令牌 " + p.token) + "，点「发出去」"
     }
 
     // 总开关
@@ -625,6 +712,23 @@ struct RemoteCastPage: View {
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(.white.opacity(0.6))
                 .textSelection(.enabled)
+
+            if onState, let img = QrImage.make(hub.qrPayload(port: agent.httpPort), size: 480) {
+                Image(uiImage: img)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 180, height: 180)
+                    .onTapGesture { showQrBig = true }
+                Text("对方点「扫一扫」直接扫这张，不用打字；点二维码可放大")
+                    .font(.system(size: 10))
+                    .foregroundColor(.white.opacity(0.45))
+            } else if !onState {
+                Text("开关打开后这里会出现二维码")
+                    .font(.system(size: 10))
+                    .foregroundColor(.white.opacity(0.35))
+            }
+
             Text(agent.running ? "服务在跑，外部能连进来" : "服务已停止，先回首页打开服务")
                 .font(.system(size: 11))
                 .foregroundColor(.white.opacity(0.45))
@@ -659,6 +763,12 @@ struct RemoteCastPage: View {
             field("对方地址，例如 [2408:8200::1]:8765", $peer)
             field("对方令牌", $peerToken)
             field("要发的视频地址（http/https，可以先在本机播一下）", $mediaURL)
+
+            if !scanHint.isEmpty {
+                Text(scanHint)
+                    .font(.system(size: 11))
+                    .foregroundColor(Color(red: 0.62, green: 0.88, blue: 0.7))
+            }
 
             HStack(spacing: 10) {
                 Button {

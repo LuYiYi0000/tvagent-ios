@@ -123,6 +123,45 @@ final class RemoteCastHub: ObservableObject {
         return host + ":" + String(port) + "  令牌 " + token
     }
 
+    /// 二维码里放的内容：地址 + 令牌 + 设备名
+    func qrPayload(port: Int) -> String {
+        let addr = RemoteCastHub.addr(port: port)
+        return "tvagent://rc?addr=" + RemoteCastHub.enc(addr)
+            + "&token=" + RemoteCastHub.enc(token)
+            + "&name=" + RemoteCastHub.enc(UIDevice.current.name)
+    }
+
+    static func addr(port: Int) -> String {
+        if let v6 = localV6() { return "[\(v6)]:\(port)" }
+        return (localV4() ?? "127.0.0.1") + ":" + String(port)
+    }
+
+    /// 解析扫到的内容，认自家码，也认手写的「[2408::1]:8765  令牌 abcd」
+    static func parseScan(_ raw: String) -> (addr: String, token: String)? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { return nil }
+        if s.hasPrefix("tvagent://") {
+            let addr = query(s, "addr") ?? ""
+            let tk = query(s, "token") ?? ""
+            if !addr.isEmpty { return (addr, tk) }
+            return nil
+        }
+        var addr = ""
+        if let r = s.range(of: "\\[[0-9a-fA-F:]+\\]:\\d{1,5}", options: .regularExpression) {
+            addr = String(s[r])
+        } else if let r = s.range(of: "\\b(\\d{1,3}\\.){3}\\d{1,3}:\\d{1,5}\\b", options: .regularExpression) {
+            addr = String(s[r])
+        }
+        var tk = ""
+        if let r = s.range(of: "(令牌|token)\\s*[:：]?\\s*([A-Za-z0-9]{4,16})", options: .regularExpression) {
+            let hit = String(s[r])
+            tk = String(hit.replacingOccurrences(of: "令牌", with: "").replacingOccurrences(of: "token", with: "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: " ：:").union(.whitespaces)))
+        }
+        if addr.isEmpty && tk.isEmpty { return nil }
+        return (addr, tk)
+    }
+
     // MARK: - 收发（给 AgentServer 的路由用）
 
     /// 返回 nil 表示不是 /remote 请求
