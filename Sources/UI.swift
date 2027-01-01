@@ -3,7 +3,7 @@ import UIKit
 import AVKit
 
 enum AgentPage {
-    case home, cast, files, settings, remote, tv
+    case home, cast, files, settings, remote
 }
 
 struct PlayItem: Identifiable {
@@ -14,7 +14,6 @@ struct PlayItem: Identifiable {
 
 struct RootView: View {
     @StateObject private var agent = AgentServer()
-    @StateObject private var tv = TVControl()
     @State private var page: AgentPage = .home
     @State private var showAbout = false
     @State private var playItem: PlayItem?
@@ -30,13 +29,11 @@ struct RootView: View {
                         if page == .home {
                             HomePage(agent: agent, go: { target in self.page = target }, about: { self.showAbout = true })
                         } else if page == .cast {
-                            CastPage(agent: agent, engine: agent.castEngine, play: { url in
-                                self.playItem = PlayItem(url: URL(string: url) ?? URL(fileURLWithPath: "/"), title: agent.castEngine.title)
-                            })
+                            CastPage(agent: agent, engine: agent.castEngine)
                         } else if page == .files {
-                            FilesPage(agent: agent)
-                        } else if page == .tv {
-                            TVControlPage(control: tv)
+                            SmbPage(agent: agent, play: { url, name in
+                                self.playItem = PlayItem(url: url, title: name)
+                            })
                         } else if page == .remote {
                             RemoteCastPage(agent: agent, hub: agent.cast, play: { url in
                                 self.playItem = PlayItem(url: url, title: "本机预览")
@@ -103,8 +100,6 @@ struct RootView: View {
             return "设置"
         case .remote:
             return "远程投屏"
-        case .tv:
-            return "遥控电视"
         }
     }
 }
@@ -119,13 +114,10 @@ struct HomePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             hero
-            EntryCard(title: "遥控电视", sub: "配对码 · 方向键 · 音量 · 文字输入", accent: Color(red: 0.16, green: 0.62, blue: 0.66)) {
-                go(.tv)
-            }
             EntryCard(title: "投屏", sub: "DLNA · 倍速", accent: Color(red: 0.24, green: 0.42, blue: 0.85)) {
                 go(.cast)
             }
-            EntryCard(title: "文件与共享", sub: "HTTP 共享 · 访问电脑 SMB", accent: Color(red: 0.16, green: 0.55, blue: 0.42)) {
+            EntryCard(title: "文件与共享", sub: "SMB · 访问电脑共享 · 关键词搜索", accent: Color(red: 0.16, green: 0.55, blue: 0.42)) {
                 go(.files)
             }
             EntryCard(title: "设置", sub: "名称 · 权限 · 服务", accent: Color(red: 0.36, green: 0.37, blue: 0.44)) {
@@ -232,7 +224,7 @@ struct CardBG: View {
 struct CastPage: View {
     @ObservedObject var agent: AgentServer
     @ObservedObject var engine: CastEngine
-    let play: (String) -> Void
+    @State private var fullscreen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -244,6 +236,9 @@ struct CastPage: View {
             }
         }
         .padding(.top, 4)
+        .fullScreenCover(isPresented: $fullscreen) {
+            CastFullScreen(engine: engine, close: { fullscreen = false })
+        }
     }
 
     private var friendly: String {
@@ -317,7 +312,7 @@ struct CastPage: View {
                     engine.stop()
                 }
                 castButton("全屏") {
-                    if !engine.urlText.isEmpty { play(engine.urlText) }
+                    if engine.hasItem { fullscreen = true }
                 }
             }
         }
@@ -373,59 +368,98 @@ struct CastPage: View {
     }
 }
 
-// MARK: - 文件与共享
+// MARK: - 播放器（投屏全屏复用同一个 AVPlayer，避免两份声音）
 
-struct FilesPage: View {
-    @ObservedObject var agent: AgentServer
+struct PlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> PlayerHostView {
+        let view = PlayerHostView()
+        view.attach(player)
+        return view
+    }
+
+    func updateUIView(_ uiView: PlayerHostView, context: Context) {
+        uiView.attach(player)
+    }
+}
+
+final class PlayerHostView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+
+    func attach(_ player: AVPlayer) {
+        guard let layer = self.layer as? AVPlayerLayer else { return }
+        layer.player = player
+        layer.videoGravity = .resizeAspect
+        backgroundColor = .black
+    }
+}
+
+struct CastFullScreen: View {
+    @ObservedObject var engine: CastEngine
+    let close: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("文件共享")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(.white)
-                Text("浏览器打开下面的地址，就能在这台 iPhone 上存取文件：")
-                    .font(.system(size: 12))
-                    .foregroundColor(.white.opacity(0.6))
-                Text("http://" + agent.ipText + ":" + String(agent.httpPort) + "/files")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(Color(red: 0.56, green: 0.71, blue: 1.0))
-                Text("iOS 不允许 App 常驻后台开 FTP/SFTP 服务，这里用 HTTP 共享代替；SMB 客户端访问电脑共享还没接。")
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.42))
-                    .lineSpacing(2)
-                    .padding(.top, 2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard()
+        ZStack {
+            Color.black.ignoresSafeArea()
+            PlayerLayerView(player: engine.player)
+                .ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("本机文件")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.8))
-                if documentItems.isEmpty {
-                    Text("还没有文件")
-                        .font(.system(size: 12))
-                        .foregroundColor(.white.opacity(0.4))
-                } else {
-                    ForEach(documentItems, id: \.self) { name in
-                        Text(name)
-                            .font(.system(size: 12))
-                            .foregroundColor(.white.opacity(0.75))
+            VStack {
+                HStack {
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(Color.black.opacity(0.45)))
                     }
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 0)
+                    Text(engine.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.85))
+                        .lineLimit(1)
                 }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 18) {
+                    Button {
+                        if engine.playing { engine.pause() } else { engine.play() }
+                    } label: {
+                        Image(systemName: engine.playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 52, height: 52)
+                            .background(Circle().fill(Color.white.opacity(0.16)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.bottom, 40)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard()
         }
-        .padding(.top, 4)
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: - 系统分享（日志导出用）
+
+struct ShareFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
     }
 
-    private var documentItems: [String] {
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let list = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
-        return list.sorted()
-    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 // MARK: - 设置
@@ -434,12 +468,15 @@ struct SettingsPage: View {
     @ObservedObject var agent: AgentServer
     let about: () -> Void
     @State private var draftName = ""
+    @State private var shareItem: ShareFile?
+    @State private var exportHint = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             nameCard
             InfoCard(title: "权限", text: "需要「本地网络」权限：同一 Wi-Fi 下的遥控器才能找到并连上这台设备。第一次打开弹窗时点允许。")
             serviceCard
+            logCard
             HStack(spacing: 12) {
                 DisabledCard(title: "重启设备")
                 DisabledCard(title: "关机")
@@ -448,6 +485,9 @@ struct SettingsPage: View {
         }
         .padding(.top, 4)
         .onAppear { draftName = agent.deviceName }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(url: item.url)
+        }
     }
 
     private var nameCard: some View {
@@ -488,6 +528,41 @@ struct SettingsPage: View {
                 Text(agent.running ? "服务运行中" : "服务已停止")
                     .font(.system(size: 13))
                     .foregroundColor(.white.opacity(0.8))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(CardBG(radius: 22, tint: 0.08))
+    }
+
+    private var logCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("日志")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundColor(.white)
+            Text("运行日志每天一个文件，导出后可以直接发人；导出会合并成一个带日期的文件。")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.45))
+                .lineSpacing(2)
+            Button {
+                if let url = agent.exportLogs() {
+                    shareItem = ShareFile(url: url)
+                } else {
+                    exportHint = "导出失败，去看「文件 → 电视助手 → 日志」里有没有写权限"
+                }
+            } label: {
+                Text("导出日志")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.18)))
+            }
+            .buttonStyle(.plain)
+            if !exportHint.isEmpty {
+                Text(exportHint)
+                    .font(.system(size: 11))
+                    .foregroundColor(.white.opacity(0.5))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
