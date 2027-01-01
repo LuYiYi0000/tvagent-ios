@@ -30,7 +30,9 @@ struct RootView: View {
                         if page == .home {
                             HomePage(agent: agent, go: { target in self.page = target }, about: { self.showAbout = true })
                         } else if page == .cast {
-                            CastPage(agent: agent)
+                            CastPage(agent: agent, engine: agent.castEngine, play: { url in
+                                self.playItem = PlayItem(url: URL(string: url) ?? URL(fileURLWithPath: "/"), title: agent.castEngine.title)
+                            })
                         } else if page == .files {
                             FilesPage(agent: agent)
                         } else if page == .tv {
@@ -229,34 +231,145 @@ struct CardBG: View {
 
 struct CastPage: View {
     @ObservedObject var agent: AgentServer
+    @ObservedObject var engine: CastEngine
+    let play: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 10) {
+            receiveCard
+            if engine.hasItem {
+                nowPlayingCard
+            } else {
+                idleCard
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private var friendly: String {
+        agent.deviceName + "投屏助手"
+    }
+
+    private var receiveCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
                 Text("投屏接收")
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.white)
-
-                Text(agent.running ? "已广播「" + agent.deviceName + "」，等手机来投" : "服务已停止，先回首页打开服务")
-                    .font(.system(size: 13))
-                    .foregroundColor(.white.opacity(0.66))
-
-                Text("DLNA 地址：http://" + agent.ipText + ":" + String(agent.httpPort) + "/dlna")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.45))
-
-                Text("iOS 版目前只做到「被发现 + 收发控制」，DLNA 渲染器和播放器还没接进来，这一条我单独做一版。")
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.42))
-                    .lineSpacing(2)
+                Spacer(minLength: 0)
+                Text(agent.running ? "已发布" : "未发布")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(agent.running ? Color(red: 0.4, green: 0.95, blue: 0.6) : .white.opacity(0.45))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard()
 
-            RowCard(title: "播放速度", value: "1.0× · 待接入")
-            RowCard(title: "手势", value: "左侧亮度 · 右侧音量 · 横滑进度")
+            Text(agent.running ? "视频 App 的「投屏」列表里选「" + friendly + "」" : "服务停了，回首页把服务打开再投")
+                .font(.system(size: 13))
+                .foregroundColor(.white.opacity(0.7))
+                .lineSpacing(2)
+
+            Text("描述地址：http://" + agent.ipText + ":" + String(agent.httpPort) + "/dlna/desc.xml")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(.white.opacity(0.45))
+
+            Text("手机和这台 iPhone 要在同一个 Wi-Fi；App 在前台才会被搜到，退到后台投屏会断。")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.42))
+                .lineSpacing(2)
         }
-        .padding(.top, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(CardBG(radius: 22, tint: 0.10))
+    }
+
+    private var idleCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("还没有人投过来")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white.opacity(0.8))
+            Text("投过来之后这里会出现标题、进度条和暂停按钮。")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.45))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(CardBG(radius: 22, tint: 0.08))
+    }
+
+    private var nowPlayingCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(engine.title.isEmpty ? "正在播放" : engine.title)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundColor(.white)
+                .lineLimit(2)
+
+            Text(engine.urlText)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.white.opacity(0.38))
+                .lineLimit(1)
+
+            progressBar
+
+            HStack(spacing: 10) {
+                castButton(engine.playing ? "暂停" : "播放") {
+                    if engine.playing { engine.pause() } else { engine.play() }
+                }
+                castButton("停止") {
+                    engine.stop()
+                }
+                castButton("全屏") {
+                    if !engine.urlText.isEmpty { play(engine.urlText) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(CardBG(radius: 22, tint: 0.08))
+    }
+
+    private var progressBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.12))
+                        .frame(height: 4)
+                    Capsule()
+                        .fill(Color(red: 0.45, green: 0.72, blue: 1.0))
+                        .frame(width: max(0, min(geo.size.width, geo.size.width * ratio)), height: 4)
+                }
+            }
+            .frame(height: 6)
+
+            HStack {
+                Text(clock(engine.position))
+                Spacer(minLength: 0)
+                Text(clock(engine.duration))
+            }
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundColor(.white.opacity(0.4))
+        }
+    }
+
+    private var ratio: CGFloat {
+        guard engine.duration > 0 else { return 0 }
+        return CGFloat(min(1, max(0, engine.position / engine.duration)))
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let total = Int(max(0, seconds))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    private func castButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white.opacity(0.88))
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(Color.white.opacity(0.14)))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -525,7 +638,7 @@ struct AboutSheet: View {
         lines.append("MAC：" + agent.macText)
         lines.append("")
         lines.append("端口：8765 控制与投屏 / 8767 设备发现")
-        lines.append("iOS 版：DLNA 接收、FTP/SFTP、SMB 客户端暂未接入")
+        lines.append("iOS 版：DLNA 投屏接收已接入；FTP/SFTP、SMB 客户端暂未接入")
         lines.append("包名：com.luyiyi.tvagent")
         return lines.joined(separator: "\n")
     }

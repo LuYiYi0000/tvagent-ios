@@ -13,8 +13,15 @@ final class AgentServer: ObservableObject {
 
     let httpPort: Int = 8765
     let discoverPort: Int = 8767
-    let version = "1.4"
+    let version = "1.5"
     let cast = RemoteCastHub()
+    let castEngine = CastEngine()
+    lazy var dlna = DlnaRenderer(uuid: AgentServer.dlnaUUID(),
+                                 engine: castEngine,
+                                 port: { self.httpPort },
+                                 ip: { self.ipText },
+                                 name: { self.deviceName },
+                                 log: { [weak self] text in self?.log(text) })
 
     private var listener: NWListener?
     private let httpQueue = DispatchQueue(label: "tvagent.http")
@@ -52,6 +59,7 @@ final class AgentServer: ObservableObject {
         stopFlag = false
         startHTTP()
         startUDP()
+        dlna.start()
         DispatchQueue.main.async { self.running = true }
         log("服务已启动：HTTP \(httpPort) / 发现 \(discoverPort)")
     }
@@ -64,6 +72,7 @@ final class AgentServer: ObservableObject {
             close(udpFD)
             udpFD = -1
         }
+        dlna.stop()
         DispatchQueue.main.async { self.running = false }
         log("服务已停止")
     }
@@ -108,22 +117,95 @@ final class AgentServer: ObservableObject {
 
     private func handle(_ connection: NWConnection) {
         connection.start(queue: httpQueue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
+        pump(connection, Data())
+    }
+
+    private func pump(_ connection: NWConnection, _ buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
             guard let self = self else { return }
-            let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            let firstLine = request.components(separatedBy: "\r\n").first ?? ""
-            let parts = firstLine.components(separatedBy: " ")
-            let path = parts.count > 1 ? parts[1] : "/"
-            self.httpCount += 1
-            let payload = self.response(for: path)
-            let header = "HTTP/1.1 200 OK\r\nContent-Type: " + payload.type
-                + "\r\nContent-Length: " + String(payload.body.count) + "\r\nConnection: close\r\n\r\n"
-            var out = Data(header.utf8)
-            out.append(payload.body)
-            connection.send(content: out, completion: .contentProcessed { _ in
+            var collected = buffer
+            if let data = data { collected.append(data) }
+
+            if let request = AgentServer.parseRequest(collected) {
+                self.dispatch(connection, request)
+                return
+            }
+            if isComplete || error != nil || collected.count > 262144 {
                 connection.cancel()
-            })
+                return
+            }
+            self.pump(connection, collected)
         }
+    }
+
+    private struct HttpRequest {
+        let method: String
+        let path: String
+        let headers: [String: String]
+        let body: String
+    }
+
+    private static func parseRequest(_ data: Data) -> HttpRequest? {
+        let marker = Data([13, 10, 13, 10])
+        guard let range = data.range(of: marker) else { return nil }
+        let headData = data.subdata(in: 0..<range.lowerBound)
+        guard let head = String(data: headData, encoding: .utf8) else { return nil }
+        let lines = head.components(separatedBy: "\r\n")
+        guard let start = lines.first else { return nil }
+        let parts = start.components(separatedBy: " ")
+        guard parts.count >= 2 else { return nil }
+        let method = parts[0].uppercased()
+        let path = parts[1]
+
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            if let colon = line.firstIndex(of: ":") {
+                let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                headers[key] = value
+            }
+        }
+
+        let bodyStart = range.upperBound
+        var need = 0
+        if let lengthText = headers["content-length"], let length = Int(lengthText) {
+            need = length
+        }
+        if need > 0 {
+            if data.count - bodyStart < need { return nil }
+            let bodyData = data.subdata(in: bodyStart..<(bodyStart + need))
+            let body = String(data: bodyData, encoding: .utf8) ?? ""
+            return HttpRequest(method: method, path: path, headers: headers, body: body)
+        }
+        return HttpRequest(method: method, path: path, headers: headers, body: "")
+    }
+
+    private func dispatch(_ connection: NWConnection, _ request: HttpRequest) {
+        httpCount += 1
+
+        if let dlnaReply = dlna.handleHttp(method: request.method,
+                                           path: request.path,
+                                           headers: request.headers,
+                                           body: request.body) {
+            send(connection, type: dlnaReply.0, extra: dlnaReply.1, body: dlnaReply.2)
+            return
+        }
+
+        let payload = response(for: request.path)
+        send(connection, type: payload.type, extra: "", body: payload.body)
+    }
+
+    private func send(_ connection: NWConnection, type: String, extra: String, body: Data) {
+        var header = "HTTP/1.1 200 OK\r\n"
+        header += "Content-Type: " + type + "\r\n"
+        header += "Content-Length: " + String(body.count) + "\r\n"
+        header += extra
+        header += "Connection: close\r\n\r\n"
+        var out = Data(header.utf8)
+        out.append(body)
+        connection.send(content: out, completion: .contentProcessed { _ in
+            connection.cancel()
+        })
     }
 
     private func response(for path: String) -> (type: String, body: Data) {
@@ -325,5 +407,13 @@ final class AgentServer: ObservableObject {
             }
         }
         return value.isEmpty ? UIDevice.current.model : value
+    }
+
+    static func dlnaUUID() -> String {
+        let key = "dlnaUUID"
+        if let saved = UserDefaults.standard.string(forKey: key) { return saved }
+        let value = "uuid:" + UUID().uuidString
+        UserDefaults.standard.set(value, forKey: key)
+        return value
     }
 }
