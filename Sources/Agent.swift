@@ -13,7 +13,7 @@ final class AgentServer: ObservableObject {
 
     let httpPort: Int = 8765
     let discoverPort: Int = 8767
-    let version = "1.7"
+    let version = "1.8"
     let cast = RemoteCastHub()
     let castEngine = CastEngine()
     let smb = SmbBrowser()

@@ -224,6 +224,14 @@ struct CastFullScreen: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
         )
+        .overlay(alignment: .bottomTrailing) {
+            if speedPanel {
+                speedRow
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 80)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
     }
 
     private var bottomCapsule: some View {
@@ -278,48 +286,45 @@ struct CastFullScreen: View {
     }
 
     private var settingsButton: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Button {
-                speedPanel.toggle()
-                if speedPanel { hideToken += 1 } else { scheduleHide() }
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(Color.white.opacity(0.16)))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-
-            if speedPanel {
-                speedRow
-                    .offset(y: -54)
-            }
+        Button {
+            speedPanel.toggle()
+            if speedPanel { hideToken += 1 } else { scheduleHide() }
+        } label: {
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 46, height: 46)
+                .background(Circle().fill(Color.black.opacity(0.34)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
         }
+        .buttonStyle(.plain)
     }
 
     private var speedRow: some View {
         HStack(spacing: 8) {
             ForEach(speeds, id: \.self) { item in
+                let active = abs(engine.speed - item) < 0.01
                 Button {
                     engine.setSpeed(item)
                     scheduleHide()
                 } label: {
                     Text(speedText(item))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(abs(engine.speed - item) < 0.01 ? .black : .white.opacity(0.9))
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .foregroundColor(active ? .black : .white.opacity(0.92))
+                        .frame(width: 52, height: 30)
                         .background(
-                            Capsule().fill(abs(engine.speed - item) < 0.01
-                                           ? Color.white.opacity(0.92)
-                                           : Color.white.opacity(0.18))
+                            Capsule().fill(active ? Color.white.opacity(0.94) : Color.white.opacity(0.20))
                         )
                 }
                 .buttonStyle(.plain)
             }
         }
+        .fixedSize()
+        .padding(8)
+        .background(Capsule().fill(Color.black.opacity(0.42)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
     }
 
     private func circleButton(_ symbol: String, big: Bool = false, action: @escaping () -> Void) -> some View {
@@ -328,8 +333,8 @@ struct CastFullScreen: View {
                 .font(.system(size: big ? 24 : 17, weight: .semibold))
                 .foregroundColor(.white)
                 .frame(width: big ? 66 : 54, height: big ? 66 : 54)
-                .background(Circle().fill(Color.white.opacity(big ? 0.20 : 0.15)))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                .background(Circle().fill(Color.black.opacity(big ? 0.34 : 0.28)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
