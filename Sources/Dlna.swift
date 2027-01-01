@@ -9,6 +9,7 @@ final class CastEngine: NSObject, ObservableObject {
     @Published var position: Double = 0
     @Published var duration: Double = 0
     @Published var hasItem: Bool = false
+    @Published var speed: Double = 1.0
 
     let player = AVPlayer()
     private var observer: Any?
@@ -51,8 +52,15 @@ final class CastEngine: NSObject, ObservableObject {
     }
 
     func play() {
-        player.play()
+        player.rate = Float(speed)
         playing = true
+    }
+
+    func setSpeed(_ value: Double) {
+        speed = value
+        if player.rate > 0.01 {
+            player.rate = Float(value)
+        }
     }
 
     func pause() {

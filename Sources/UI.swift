@@ -32,6 +32,7 @@ struct RootView: View {
                             CastPage(agent: agent, engine: agent.castEngine)
                         } else if page == .files {
                             SmbPage(agent: agent, play: { url, name in
+                                agent.castEngine.pause()
                                 self.playItem = PlayItem(url: url, title: name)
                             })
                         } else if page == .remote {
@@ -365,83 +366,6 @@ struct CastPage: View {
                 .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(Color.white.opacity(0.14)))
         }
         .buttonStyle(.plain)
-    }
-}
-
-// MARK: - 播放器（投屏全屏复用同一个 AVPlayer，避免两份声音）
-
-struct PlayerLayerView: UIViewRepresentable {
-    let player: AVPlayer
-
-    func makeUIView(context: Context) -> PlayerHostView {
-        let view = PlayerHostView()
-        view.attach(player)
-        return view
-    }
-
-    func updateUIView(_ uiView: PlayerHostView, context: Context) {
-        uiView.attach(player)
-    }
-}
-
-final class PlayerHostView: UIView {
-    override class var layerClass: AnyClass { AVPlayerLayer.self }
-
-    func attach(_ player: AVPlayer) {
-        guard let layer = self.layer as? AVPlayerLayer else { return }
-        layer.player = player
-        layer.videoGravity = .resizeAspect
-        backgroundColor = .black
-    }
-}
-
-struct CastFullScreen: View {
-    @ObservedObject var engine: CastEngine
-    let close: () -> Void
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            PlayerLayerView(player: engine.player)
-                .ignoresSafeArea()
-
-            VStack {
-                HStack {
-                    Button(action: close) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(Color.black.opacity(0.45)))
-                    }
-                    .buttonStyle(.plain)
-                    Spacer(minLength: 0)
-                    Text(engine.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.85))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 12)
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: 18) {
-                    Button {
-                        if engine.playing { engine.pause() } else { engine.play() }
-                    } label: {
-                        Image(systemName: engine.playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 52, height: 52)
-                            .background(Circle().fill(Color.white.opacity(0.16)))
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.bottom, 40)
-            }
-        }
-        .preferredColorScheme(.dark)
     }
 }
 
