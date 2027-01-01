@@ -272,7 +272,13 @@ final class SmbConnection {
                 let size = Int64(block.u64(offset + 40))
                 guard offset + 104 + nameLength <= block.count else { break }
                 let nameData = block.subdata(in: (offset + 104)..<(offset + 104 + nameLength))
-                let name = String(decoding: nameData, as: UTF16.self)
+                var units: [UInt16] = []
+                var unitIndex = 0
+                while unitIndex + 1 < nameData.count {
+                    units.append(UInt16(nameData[unitIndex]) | (UInt16(nameData[unitIndex + 1]) << 8))
+                    unitIndex += 2
+                }
+                let name = String(decoding: units, as: UTF16.self)
                 if !name.isEmpty && name != "." && name != ".." {
                     let isDir = (attributes & 0x10) != 0
                     let childPath = dirPath.isEmpty ? name : dirPath + "\\" + name
@@ -435,7 +441,7 @@ final class SmbConnection {
         packet.append(body)
 
         if signingActive, let key = signingKey {
-            let mac = HMAC<SHA256>.authenticationCode(for: packet, using: SymmetricKey(data: key))
+            let mac = Data(HMAC<SHA256>.authenticationCode(for: packet, using: SymmetricKey(data: key)))
             packet.replaceSubrange(48..<64, with: mac.prefix(16))
         }
 
