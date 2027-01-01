@@ -550,8 +550,8 @@ final class DlnaRenderer {
             DispatchQueue.main.async { self.engine.stop() }
             notifyTransportChange()
         case "Seek":
-            let target = tag(body, "Target") ?? ""
-            let unit = (tag(body, "Unit") ?? "").uppercased()
+            let target = tag(body, "Target")
+            let unit = tag(body, "Unit").uppercased()
             if unit == "TRACK_NR" {
                 DispatchQueue.main.async { self.engine.seek(to: 0) }
             } else {
@@ -600,7 +600,8 @@ final class DlnaRenderer {
         case "GetVolume":
             inner = element("CurrentVolume", String(Int(engine.volumeValue * 100)))
         case "SetVolume":
-            if let text = tag(body, "DesiredVolume"), let value = Double(text.trimmingCharacters(in: .whitespaces)) {
+            let volumeText = tag(body, "DesiredVolume")
+            if let value = Double(volumeText.trimmingCharacters(in: .whitespaces)) {
                 DispatchQueue.main.async { self.engine.setVolume(value / 100.0) }
             }
         case "GetMute":
